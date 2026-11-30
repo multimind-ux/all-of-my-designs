@@ -5,7 +5,7 @@ export PATH="$HOME/.local/bin:$PATH"
 command -v tte >/dev/null 2>&1 || { echo "tte not found — run: uv tool install terminaltexteffects" >&2; exit 1; }
 command -v alacritty >/dev/null 2>&1 || { echo "alacritty not found" >&2; exit 1; }
 
-pgrep -f '[o]rg.screensaver' >/dev/null && exit 0
+if hyprctl clients -j 2>/dev/null | jq -e 'any(.[]; .class == "org.screensaver")' >/dev/null 2>&1; then exit 0; fi
 [ -f "$HOME/.config/branding-off" ] && [ "$1" != "force" ] && exit 0
 
 command -v walker >/dev/null 2>&1 && walker -q >/dev/null 2>&1 || true
