@@ -10,6 +10,9 @@ end)
 -- Wi-Fi panel (multimind-ux Quickshell design)
 create_bind("SUPER + H", hl.dsp.exec_cmd("qs -c wifi-panel ipc call wifi toggle"))
 
+-- Drive health panel (multimind-ux Quickshell design)
+create_bind("SUPER + ALT + D", hl.dsp.exec_cmd("qs -c drive-health ipc call drives toggle"))
+
 -- Notification island
 create_bind("SUPER + SHIFT + N", hl.dsp.exec_cmd("qs -c notif-island ipc call island toggle"))
 

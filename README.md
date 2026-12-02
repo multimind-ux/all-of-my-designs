@@ -9,6 +9,7 @@ These are my own desktop designs, built and maintained by multimind-ux (Abdulbas
 | Folder | Description |
 | --- | --- |
 | `quickshell/wifi-panel` | Wi-Fi panel with network list, live rx/tx throughput, and Cloudflare speedtest. `SUPER+H`. |
+| `quickshell/drive-health` | Drive health panel with SMART status, temperature, power-on time, storage usage, live throughput, speed test, and self-test. `SUPER+ALT+D`. |
 | `quickshell/notif-island` | Permanent top-center Dynamic Island with a visible PixelCalypso mood label, now playing with previous/play-pause/next controls, CPU/network/battery, clock, and notification popups. `SUPER+SHIFT+N`. |
 | `screensaver/` | CachyOS-branded fullscreen screen saver (Alacritty + `tte`) driven by `hypridle`; `SUPER+CTRL+S` launches it, `SUPER+SHIFT+I` toggles idle lock. |
 | `quickshell/wall-clock` | Full DesktopClock stack: wallpaper, wallpaper-frosted Iceberg time, optional subject cutout in front, and bottom date. |
@@ -38,6 +39,7 @@ hyprctl reload
 
 ```bash
 qs -c wifi-panel -n -d
+qs -c drive-health -n -d
 qs -c notif-island -n -d
 qs -c wall-clock -n -d
 qs -c lockscreen -n -d
@@ -47,6 +49,7 @@ qs -c lockscreen -n -d
 
 ```bash
 qs -c wifi-panel ipc call wifi toggle
+qs -c drive-health ipc call drives toggle
 qs -c notif-island ipc call island toggle
 qs -c notif-island ipc call calypso status
 qs -c notif-island ipc call calypso moods
