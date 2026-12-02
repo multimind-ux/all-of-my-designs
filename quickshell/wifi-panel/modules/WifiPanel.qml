@@ -100,6 +100,7 @@ PanelWindow {
 
     // ── keyboard selection / actions ──
     property int selectedIndex: 0
+    property int pskFocusTick: 0
     property var pendingPskNet: null   // network waiting on PassPrompt
 
     function shellQuote(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'" }
@@ -122,7 +123,7 @@ PanelWindow {
         var n = root.filteredNets[root.selectedIndex]
         if (!n || n.connected) return
         if (root.isPasswordless(n.security) || n.known) root.connectTo(n)
-        else root.askPsk(n)
+        else root.pskFocusTick++   // reveal/focus inline password field
     }
 
     // PassPrompt bridge: ask -> poll st() -> read result() -> connectWithPsk.
@@ -254,10 +255,13 @@ PanelWindow {
         focus: root.open
         Keys.onEscapePressed: root.open = false
         Keys.onPressed: function(event){
-            // Arrows keep steering the list even while the search field is typing
-            if (event.key === Qt.Key_Down) { root.moveSel(1); event.accepted = true; return }
-            if (event.key === Qt.Key_Up) { root.moveSel(-1); event.accepted = true; return }
-            if (wifiSearch.activeFocus) return
+            var af = root.Window.activeFocusItem
+            var inOtherText = af && af !== wifiSearch && af.placeholderText !== undefined
+            // Arrows steer the list even while search is typing, but not while
+            // an inline password field is typing.
+            if (event.key === Qt.Key_Down) { if (inOtherText) return; root.moveSel(1); event.accepted = true; return }
+            if (event.key === Qt.Key_Up) { if (inOtherText) return; root.moveSel(-1); event.accepted = true; return }
+            if (wifiSearch.activeFocus || inOtherText) return
             var txt = event.text ? event.text.toLowerCase() : ""
             if (txt === "s" || event.key === Qt.Key_S) {
                 if (root.wifiDev) { root.wifiDev.scannerEnabled = false; root.wifiDev.scannerEnabled = true; root.scanSpinning = true }
@@ -741,9 +745,11 @@ PanelWindow {
                     required property var modelData
                     required property int index
 
-                    property bool hovered: rowArea.containsMouse || fgMouse.containsMouse
+                    property bool hovered: rowArea.containsMouse || fgMouse.containsMouse || connectMouse.containsMouse || inlinePass.activeFocus
                     readonly property bool isSelected: index === root.selectedIndex
                     readonly property bool isConnecting: modelData.stateChanging || modelData.state === ConnectionState.Connecting
+                    readonly property bool needsPsk: !root.isPasswordless(modelData.security) && !modelData.known
+                    readonly property bool showInlinePsk: isSelected && needsPsk && !modelData.connected && !isConnecting
 
                     // real connection feedback: failures surface in the banner, success clears states
                     Connections {
@@ -759,12 +765,13 @@ PanelWindow {
                             if (state === ConnectionState.Connected && root.connectingSsid === modelData.name.trim()) {
                                 root.connectingSsid = ""
                                 root.errorText = ""
+                                inlinePass.text = ""
                             }
                         }
                     }
 
                     width: netList.width - 8
-                    height: isConnecting ? 68 : 44
+                    height: isConnecting ? 68 : showInlinePsk ? 86 : 44
                     radius: 10
                     color: hovered ? colors.alpha(colors.surfaceVariant, 0.3) : "transparent"
                     border.width: modelData.connected || isSelected ? 1 : 0
@@ -772,6 +779,14 @@ PanelWindow {
                                                       : colors.alpha(colors.outline, 0.35)
 
                     Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+                    onShowInlinePskChanged: if (showInlinePsk) Qt.callLater(function() { inlinePass.forceActiveFocus() })
+                    Connections {
+                        target: root
+                        function onPskFocusTickChanged() {
+                            if (showInlinePsk) inlinePass.forceActiveFocus()
+                        }
+                    }
 
                     // Row click lives UNDER the content so the nested forget
                     // button gets its clicks first. It used to be declared last,
@@ -783,8 +798,8 @@ PanelWindow {
                         onClicked: {
                             root.selectedIndex = index   // F/C/D etc. follow the last click
                             if (modelData.connected || isConnecting) return
-                            if (root.isPasswordless(modelData.security) || modelData.known) root.connectTo(modelData)
-                            else root.askPsk(modelData)
+                            if (!needsPsk) root.connectTo(modelData)
+                            // secured unknown: selecting reveals the inline password field
                         }
                     }
 
@@ -853,6 +868,48 @@ PanelWindow {
                                 }
                             }
 
+                            // direct connect action for non-connected networks
+                            Rectangle {
+                                visible: !modelData.connected && !isConnecting && (hovered || isSelected)
+                                width: connectLabel.implicitWidth + 16
+                                height: 22
+                                radius: 11
+                                color: connectMouse.containsMouse ? colors.alpha(colors.primary, 0.22) : colors.alpha(colors.primary, 0.12)
+                                border.width: 1
+                                border.color: colors.alpha(colors.primary, 0.35)
+
+                                Text {
+                                    id: connectLabel
+                                    anchors.centerIn: parent
+                                    text: needsPsk ? "Join" : "Connect"
+                                    color: colors.primary
+                                    font.family: colors.fontSans
+                                    font.pixelSize: 9
+                                    font.weight: Font.DemiBold
+                                }
+
+                                MouseArea {
+                                    id: connectMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: {
+                                        root.selectedIndex = index
+                                        if (needsPsk) {
+                                            if (inlinePass.text.trim() !== "") {
+                                                root.connectingSsid = modelData.name.trim()
+                                                connectWatch.restart()
+                                                modelData.connectWithPsk(inlinePass.text)
+                                                inlinePass.text = ""
+                                            } else {
+                                                inlinePass.forceActiveFocus()
+                                            }
+                                        } else {
+                                            root.connectTo(modelData)
+                                        }
+                                    }
+                                }
+                            }
+
                             Text {
                                 visible: !root.isPasswordless(modelData.security)
                                 text: ""
@@ -867,6 +924,49 @@ PanelWindow {
                                 color: colors.primary
                                 font.family: colors.fontSans
                                 font.pixelSize: 11
+                            }
+                        }
+
+                        // inline password for secured unknown networks — direct connect, no IPC prompt
+                        RowLayout {
+                            visible: showInlinePsk
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 30
+                                radius: 8
+                                color: colors.alpha(colors.background, 0.55)
+                                border.width: 1
+                                border.color: inlinePass.activeFocus ? colors.alpha(colors.primary, 0.55) : colors.alpha(colors.outline, 0.18)
+
+                                TextField {
+                                    id: inlinePass
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    placeholderText: "Password for " + modelData.name.trim()
+                                    placeholderTextColor: colors.alpha(colors.outline, 0.55)
+                                    color: colors.foreground
+                                    font.family: colors.fontSans
+                                    font.pixelSize: 10
+                                    echoMode: TextInput.Password
+                                    background: null
+                                    selectByMouse: true
+                                    onAccepted: {
+                                        if (text.trim() === "") return
+                                        root.connectingSsid = modelData.name.trim()
+                                        connectWatch.restart()
+                                        modelData.connectWithPsk(text)
+                                        text = ""
+                                    }
+                                    Keys.onEscapePressed: function(event) {
+                                        text = ""
+                                        card.forceActiveFocus()
+                                        event.accepted = true
+                                    }
+                                }
                             }
                         }
 
