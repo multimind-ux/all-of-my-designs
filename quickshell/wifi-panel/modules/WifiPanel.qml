@@ -720,14 +720,72 @@ PanelWindow {
             }
 
             // ══════════ section label ══════════
-            Text {
-                text: "NETWORKS (" + root.filteredNets.length + "/" + root.nets.length + ")"
-                color: colors.alpha(colors.outline, 0.6)
-                font.family: colors.fontSans
-                font.pixelSize: 7
-                font.letterSpacing: 1.3
-                font.weight: Font.Bold
-                Layout.alignment: Qt.AlignVCenter
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Text {
+                    text: "NETWORKS (" + root.filteredNets.length + "/" + root.nets.length + ")"
+                    color: colors.alpha(colors.outline, 0.6)
+                    font.family: colors.fontSans
+                    font.pixelSize: 7
+                    font.letterSpacing: 1.3
+                    font.weight: Font.Bold
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
+                Rectangle {
+                    width: rescanLabel.implicitWidth + 18
+                    height: 24
+                    radius: 12
+                    color: rescanBtnMouse.containsMouse ? colors.alpha(colors.primary, 0.18) : colors.alpha(colors.surfaceVariant, 0.25)
+                    border.width: 1
+                    border.color: rescanBtnMouse.containsMouse ? colors.alpha(colors.primary, 0.35) : colors.alpha(colors.outline, 0.12)
+
+                    Row {
+                        id: rescanRow
+                        anchors.centerIn: parent
+                        spacing: 5
+
+                        Text {
+                            id: rescanIcon
+                            text: ""
+                            color: rescanBtnMouse.containsMouse || root.scanSpinning ? colors.primary : colors.alpha(colors.foreground, 0.75)
+                            font.family: colors.fontSans
+                            font.pixelSize: 9
+                            anchors.verticalCenter: parent.verticalCenter
+                            RotationAnimation on rotation {
+                                running: root.scanSpinning
+                                loops: Animation.Infinite
+                                from: 0; to: 360
+                                duration: 900
+                            }
+                        }
+                        Text {
+                            id: rescanLabel
+                            text: root.scanSpinning ? "Scanning…" : "Rescan"
+                            color: rescanBtnMouse.containsMouse || root.scanSpinning ? colors.primary : colors.alpha(colors.foreground, 0.75)
+                            font.family: colors.fontSans
+                            font.pixelSize: 9
+                            font.weight: Font.DemiBold
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+
+                    MouseArea {
+                        id: rescanBtnMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: {
+                            if (!root.wifiDev) return
+                            root.wifiDev.scannerEnabled = false
+                            root.wifiDev.scannerEnabled = true
+                            root.scanSpinning = true
+                            scanTimeout.restart()
+                        }
+                    }
+                }
             }
 
             // ══════════ network list ══════════
@@ -740,6 +798,16 @@ PanelWindow {
                 model: root.filteredNets
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                Text {
+                    anchors.centerIn: parent
+                    visible: root.filteredNets.length === 0
+                    text: root.searchQuery.trim() !== "" ? "No matching networks" : "No networks found\nPress Rescan to search"
+                    color: colors.alpha(colors.outline, 0.65)
+                    font.family: colors.fontSans
+                    font.pixelSize: 10
+                    horizontalAlignment: Text.AlignHCenter
+                }
 
                 delegate: Rectangle {
                     required property var modelData
