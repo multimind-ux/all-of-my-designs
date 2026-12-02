@@ -26,6 +26,10 @@ PanelWindow {
     property real powerHours: 0
     property bool hasHours: false
     property string selftest: ""
+    property int lifeLeftPct: -1
+    property bool hasLifeLeft: lifeLeftPct >= 0
+    property real yearsLeftEst: -1
+    property bool hasYearsLeft: yearsLeftEst >= 0
     // --- space: [{mp, pct, usedGb, totalGb}] ---
     property var parts: []
     // --- throughput ---
@@ -48,7 +52,8 @@ PanelWindow {
     property bool selfBusy: false
     property string selfMsg: ""
     property string note: ""
-    readonly property string noteText: root.failing ? root.note : root.note
+    property string wearNote: ""
+    readonly property string noteText: root.failing ? root.note : (root.note !== "" ? root.note : root.wearNote)
 
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
@@ -187,6 +192,53 @@ PanelWindow {
         onTriggered: root.refreshSmart()
     }
 
+    function refreshWear() {
+        wearProc.command = ["python3", "-c",
+            "import json,subprocess,re\n" +
+            "try:\n" +
+            "  p=subprocess.run(['busctl','--system','call','org.freedesktop.UDisks2','/org/freedesktop/UDisks2','org.freedesktop.DBus.ObjectManager','GetManagedObjects'],capture_output=True,text=True)\n" +
+            "  m=re.search(r'/org/freedesktop/UDisks2/drives/[A-Za-z0-9_]+',p.stdout)\n" +
+            "  if not m:\n    print('WEAR -1 -1'); raise SystemExit\n" +
+            "  path=m.group(0)\n" +
+            "  r=subprocess.run(['busctl','--system','--json=short','call','org.freedesktop.UDisks2',path,'org.freedesktop.UDisks2.Drive.Ata','SmartGetAttributes','a{sv}','0'],capture_output=True,text=True)\n" +
+            "  d=json.loads(r.stdout); attrs=d['data'][0]\n" +
+            "  wear_ids={169,177,202,231,232,233}\n" +
+            "  wear_name_ids={230,234,251}\n" +
+            "  life=None\n" +
+            "  poh=None\n" +
+            "  for a in attrs:\n" +
+            "    aid=a[0]; name=str(a[1]).lower(); val=a[3]; raw=a[6]\n" +
+            "    if aid==9 and isinstance(raw,int) and raw>0: poh=raw/3600.0\n" +
+            "    is_wear = aid in wear_ids or (aid in wear_name_ids and any(k in name for k in ['life','wear','percent','remain','spare']))\n" +
+            "    if is_wear and isinstance(val,int) and 0<=val<=100:\n" +
+            "      life=val if life is None or val<life else life\n" +
+            "  yrs=-1\n" +
+            "  if life is not None and poh and poh>0:\n" +
+            "    used=100-life\n" +
+            "    if used>0: yrs=(life/used)*(poh/(24*365))\n" +
+            "    elif used==0: yrs=-2\n" +
+            "  print(f'WEAR {life if life is not None else -1} {yrs}')\n" +
+            "except Exception:\n  print('WEAR -1 -1')"]
+        wearProc.running = true
+    }
+    Process {
+        id: wearProc
+        stdout: StdioCollector {
+            waitForEnd: true
+            onStreamFinished: {
+                var line = text.trim().split("\n").pop() || ""
+                var m = line.match(/^WEAR\s+(-?[0-9.]+)\s+(-?[0-9.]+)/)
+                if (!m) return
+                var life = parseFloat(m[1])
+                var yrs = parseFloat(m[2])
+                root.lifeLeftPct = life >= 0 ? Math.round(life) : -1
+                if (yrs === -2) root.yearsLeftEst = 999 // essentially unused
+                else root.yearsLeftEst = yrs >= 0 ? yrs : -1
+                root.wearNote = root.lifeLeftPct < 0 ? "No wear/life-left SMART attribute reported by this drive" : ""
+            }
+        }
+    }
+
     Timer {
         interval: 1000
         running: root.open
@@ -223,9 +275,12 @@ PanelWindow {
             root.lastRSectors = -1
             root.refreshStatic()
             root.refreshSmart()
+            root.refreshWear()
             openAnim.restart()
         } else closeAnim.restart()
     }
+
+    Timer { interval: 30000; running: root.open; repeat: true; onTriggered: root.refreshWear() }
 
     function runSpeed() {
         if (root.speedBusy) return
@@ -382,6 +437,28 @@ PanelWindow {
                             Text { text: "SELF-TEST"; color: colors.alpha(colors.outline, 0.5); font.family: colors.fontSans; font.pixelSize: 8; font.weight: Font.Bold; font.letterSpacing: 1.1; anchors.horizontalCenter: parent.horizontalCenter }
                             Text { text: root.selftest !== "" ? root.selftest : "—"; color: root.selftest === "success" ? colors.secondary : colors.foreground; font.family: colors.fontSans; font.pixelSize: 12; font.weight: Font.ExtraBold; anchors.horizontalCenter: parent.horizontalCenter }
                         }
+                        Column { spacing: 2
+                            Text { text: "LIFE LEFT"; color: colors.alpha(colors.outline, 0.5); font.family: colors.fontSans; font.pixelSize: 8; font.weight: Font.Bold; font.letterSpacing: 1.1; anchors.horizontalCenter: parent.horizontalCenter }
+                            Text {
+                                text: root.hasLifeLeft ? (root.lifeLeftPct + "%") : "N/A"
+                                color: !root.hasLifeLeft ? colors.alpha(colors.outline, 0.55)
+                                     : root.lifeLeftPct <= 10 ? colors.error
+                                     : root.lifeLeftPct <= 25 ? "#f5c46b"
+                                     : colors.secondary
+                                font.family: colors.fontSans; font.pixelSize: 14; font.weight: Font.ExtraBold; anchors.horizontalCenter: parent.horizontalCenter
+                            }
+                        }
+                        Column { spacing: 2
+                            Text { text: "EST. YEARS"; color: colors.alpha(colors.outline, 0.5); font.family: colors.fontSans; font.pixelSize: 8; font.weight: Font.Bold; font.letterSpacing: 1.1; anchors.horizontalCenter: parent.horizontalCenter }
+                            Text {
+                                text: root.hasYearsLeft ? (root.yearsLeftEst >= 100 ? "100y+" : (root.yearsLeftEst >= 10 ? Math.round(root.yearsLeftEst) + "y" : root.yearsLeftEst.toFixed(1) + "y")) : "N/A"
+                                color: !root.hasYearsLeft ? colors.alpha(colors.outline, 0.55)
+                                     : root.yearsLeftEst <= 1 ? colors.error
+                                     : root.yearsLeftEst <= 2 ? "#f5c46b"
+                                     : colors.foreground
+                                font.family: colors.fontSans; font.pixelSize: 14; font.weight: Font.ExtraBold; anchors.horizontalCenter: parent.horizontalCenter
+                            }
+                        }
                     }
                 }
             }
@@ -475,7 +552,7 @@ PanelWindow {
 
         Keys.onEscapePressed: root.open = false
         Keys.onPressed: (e) => {
-            if (e.key === Qt.Key_R) { root.refreshStatic(); root.refreshSmart(); e.accepted = true }
+            if (e.key === Qt.Key_R) { root.refreshStatic(); root.refreshSmart(); root.refreshWear(); e.accepted = true }
         }
     }
 }
